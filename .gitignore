@@ -1,0 +1,10 @@
+node_modules/
+artifacts/
+reports/
+tests/*.spec.js
+test-results/
+playwright-report/
+playwright/.cache/
+.env
+*.log
+.DS_Store

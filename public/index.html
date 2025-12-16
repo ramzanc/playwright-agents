@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QA Test Manager</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🎭 QA Test Manager</h1>
+            <p>Playwright-powered test automation with AI assistance</p>
+        </header>
+
+        <nav class="tabs">
+            <button class="tab-button active" data-tab="recorder">📹 Recorder</button>
+            <button class="tab-button" data-tab="runner">▶️ Runner</button>
+            <button class="tab-button" data-tab="reports">📊 Reports</button>
+        </nav>
+
+        <!-- RECORDER TAB -->
+        <div id="recorder" class="tab-content active">
+            <div class="section">
+                <h2>Record Test with Playwright Codegen</h2>
+                <div class="input-group">
+                    <label for="codegenUrl">URL to test:</label>
+                    <input type="text" id="codegenUrl" placeholder="https://example.com" value="https://example.com">
+                    <button onclick="launchCodegen()" class="btn btn-primary">Launch Codegen</button>
+                </div>
+            </div>
+
+            <div class="section">
+                <h2>Create Test with AI (Playwright MCP)</h2>
+                <div class="input-group">
+                    <label for="aiTestUrl">URL to test:</label>
+                    <input type="text" id="aiTestUrl" placeholder="https://example.com" value="https://example.com">
+                    
+                    <label for="aiTestDescription">Describe your test:</label>
+                    <textarea id="aiTestDescription" rows="3" placeholder="E.g., Login with valid credentials and verify dashboard loads"></textarea>
+                    
+                    <button onclick="createWithAI()" class="btn btn-primary">Generate Test with AI</button>
+                </div>
+            </div>
+
+            <div class="section">
+                <h2>Save Recorded Test</h2>
+                <div class="input-group">
+                    <label for="testName">Test Name:</label>
+                    <input type="text" id="testName" placeholder="My Test">
+                    
+                    <label for="testCode">Test Code:</label>
+                    <textarea id="testCode" rows="15" placeholder="Paste your Playwright test code here..."></textarea>
+                    
+                    <div class="button-group">
+                        <button onclick="saveTest()" class="btn btn-success">Save Test</button>
+                        <button onclick="testAndFix()" class="btn btn-warning">Test & Fix with AI</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="recorderOutput" class="output-section"></div>
+        </div>
+
+        <!-- RUNNER TAB -->
+        <div id="runner" class="tab-content">
+            <div class="section">
+                <h2>Test Suite</h2>
+                <button onclick="loadTests()" class="btn btn-primary">Refresh Tests</button>
+                <button onclick="runAllTests()" class="btn btn-success">Run All Tests</button>
+            </div>
+
+            <div id="testsList" class="tests-list"></div>
+            
+            <div id="runnerOutput" class="output-section"></div>
+        </div>
+
+        <!-- REPORTS TAB -->
+        <div id="reports" class="tab-content">
+            <div class="section">
+                <h2>Test Reports</h2>
+                <button onclick="loadReports()" class="btn btn-primary">Refresh Reports</button>
+            </div>
+
+            <div id="reportsList" class="reports-list"></div>
+            
+            <div id="reportDetails" class="report-details"></div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
