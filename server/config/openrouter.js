@@ -17,169 +17,395 @@ const FREE_MODELS = [
 const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || FREE_MODELS[0];
 
 async function generateTestWithAI(description, url, context = '') {
-  console.log('🤖 Generating test with AI using step-by-step MCP execution...');
+  console.log('🤖 Generating test with AI and Playwright MCP using tool calling...');
   console.log('📝 User request:', description);
   
   if (!OPENROUTER_API_KEY) {
     throw new Error('OPENROUTER_API_KEY is not configured in .env file');
   }
   
-  // Step 1: Navigate and analyze the page
   let recordedActions = [];
   
   try {
-    console.log('\n🎭 Step 1: Navigating and analyzing page...');
-    const pageData = await playwrightMCP.navigateAndAnalyze(url);
-    console.log(`✅ Page loaded: ${pageData.title}`);
-    console.log(`📊 Found ${pageData.elements.length} interactive elements\n`);
+    // Connect to MCP
+    console.log('\n🎭 Connecting to Playwright MCP...');
+    await playwrightMCP.connect();
+    console.log('✅ MCP connected\n');
     
-    // Step 2: Parse user's description into steps
-    const steps = description.split(/\.\s+/).filter(s => s.trim());
-    console.log(`📋 Parsed into ${steps.length} steps:\n`);
-    steps.forEach((step, idx) => {
-      console.log(`   ${idx + 1}. ${step}`);
-    });
-    console.log('');
-    
-    // Step 3: Execute each step on the live page using MCP
-    console.log('🔄 Executing steps on live page with MCP...\n');
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      const action = await playwrightMCP.executeStep(step, pageData.elements, pageData.snapshot);
-      if (action) {
-        recordedActions.push(action);
+    // Define Playwright MCP tools for AI to use
+    const tools = [
+      {
+        type: 'function',
+        function: {
+          name: 'browser_navigate',
+          description: 'Navigate the browser to a specific URL',
+          parameters: {
+            type: 'object',
+            properties: {
+              url: {
+                type: 'string',
+                description: 'The URL to navigate to (e.g., https://example.com)'
+              }
+            },
+            required: ['url']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_snapshot',
+          description: 'Get an accessibility snapshot of the current page showing all interactive elements with their refs (e.g., e5, e12)',
+          parameters: {
+            type: 'object',
+            properties: {}
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_click',
+          description: 'Click an element on the page using its reference from the snapshot',
+          parameters: {
+            type: 'object',
+            properties: {
+              element: {
+                type: 'string',
+                description: 'Human-readable description of the element (e.g., "Login button", "Submit")'
+              },
+              ref: {
+                type: 'string',
+                description: 'Element reference from snapshot (e.g., e5, e12)'
+              }
+            },
+            required: ['element', 'ref']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_type',
+          description: 'Type text into an input field',
+          parameters: {
+            type: 'object',
+            properties: {
+              element: {
+                type: 'string',
+                description: 'Human-readable description of the field (e.g., "Email field", "Password")'
+              },
+              ref: {
+                type: 'string',
+                description: 'Element reference from snapshot (e.g., e3, e4)'
+              },
+              text: {
+                type: 'string',
+                description: 'Text to type into the field'
+              }
+            },
+            required: ['element', 'ref', 'text']
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_wait_for',
+          description: 'Wait for a condition - either a specific amount of time or for text to appear',
+          parameters: {
+            type: 'object',
+            properties: {
+              time: {
+                type: 'integer',
+                description: 'Time to wait in seconds'
+              },
+              text: {
+                type: 'string',
+                description: 'Text to wait for to appear on the page'
+              }
+            }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_evaluate',
+          description: 'Execute JavaScript in the page context (e.g., to get URL, title, or check page state)',
+          parameters: {
+            type: 'object',
+            properties: {
+              function: {
+                type: 'string',
+                description: 'JavaScript function as string (e.g., "() => document.title", "() => location.href")'
+              }
+            },
+            required: ['function']
+          }
+        }
       }
-      // Small delay between actions
-      await playwrightMCP.callTool('browser_wait_for', { time: 1 });
+    ];
+    
+    // Initial message to AI
+    const messages = [
+      {
+        role: 'system',
+        content: `You are a Playwright test automation expert with access to a live browser via MCP tools. 
+
+WORKFLOW:
+1. Navigate to the initial URL using browser_navigate
+2. Get page snapshot using browser_snapshot to see all interactive elements
+3. Use browser_click and browser_type to interact with elements by their refs from the snapshot
+4. Use browser_wait_for to wait for conditions
+5. Use browser_evaluate to verify page state
+6. Continue until all user steps are complete
+
+IMPORTANT:
+- Always get a fresh snapshot after navigation or significant page changes
+- Use element refs (e5, e12) from the snapshot for interactions
+- Wait for elements/conditions between actions
+- Record all successful actions for test generation`
+      },
+      {
+        role: 'user',
+        content: `Execute this test scenario step by step using the browser tools:\n\n${description}`
+      }
+    ];
+    
+    // Tool call loop - let AI decide what to do
+    const maxIterations = 30;
+    let iterationCount = 0;
+    
+    console.log('🔄 Starting AI-driven test execution...\n');
+    
+    while (iterationCount < maxIterations) {
+      iterationCount++;
+      console.log(`   Iteration ${iterationCount}/${maxIterations}`);
       
-      // Refresh snapshot after each action
-      const newSnapshot = await playwrightMCP.callTool('browser_snapshot', {});
-      pageData.snapshot = playwrightMCP.extractTextResult(newSnapshot);
-      pageData.elements = playwrightMCP.parsePageSnapshot(pageData.snapshot);
+      try {
+        const response = await axios.post(
+          `${OPENROUTER_BASE_URL}/chat/completions`,
+          {
+            model: 'openai/gpt-5.2',
+            messages,
+            tools,
+            temperature: 0.2,
+            max_tokens: 2000
+          },
+          {
+            headers: {
+              'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
+              'Content-Type': 'application/json',
+              'HTTP-Referer': 'http://localhost:3000',
+              'X-Title': 'QA Test Manager'
+            }
+          }
+        );
+        
+        const aiMessage = response.data.choices[0].message;
+        messages.push(aiMessage);
+        
+        // Check if AI wants to call tools
+        if (aiMessage.tool_calls && aiMessage.tool_calls.length > 0) {
+          console.log(`   🔧 AI requesting ${aiMessage.tool_calls.length} tool call(s)`);
+          
+          // Execute each tool call
+          for (const toolCall of aiMessage.tool_calls) {
+            const toolName = toolCall.function.name;
+            let toolArgs = {};
+            
+            // Parse arguments safely
+            try {
+              const argsString = toolCall.function.arguments;
+              if (argsString && argsString.trim() !== '' && argsString !== 'undefined') {
+                toolArgs = JSON.parse(argsString);
+              }
+            } catch (parseError) {
+              console.error(`      ❌ Failed to parse tool arguments: ${toolCall.function.arguments}`);
+              console.error(`      Parse error: ${parseError.message}`);
+              toolArgs = {};
+            }
+            
+            console.log(`      - ${toolName}(${JSON.stringify(toolArgs).substring(0, 100)}...)`);
+            
+            try {
+              let toolResultContent = '';
+              
+              // Call the actual MCP tool
+              if (toolName === 'browser_navigate') {
+                await playwrightMCP.callTool('browser_navigate', { url: toolArgs.url });
+                toolResultContent = `Successfully navigated to ${toolArgs.url}`;
+                recordedActions.push({ type: 'navigate', url: toolArgs.url });
+                await playwrightMCP.callTool('browser_wait_for', { time: 2 });
+              }
+              else if (toolName === 'browser_snapshot') {
+                const snapshotRes = await playwrightMCP.callTool('browser_snapshot', {});
+                const snapshotText = playwrightMCP.extractTextResult(snapshotRes);
+                // Parse snapshot to extract only essential info to avoid encoding issues
+                const elements = playwrightMCP.parsePageSnapshot(snapshotText);
+                const elementsList = elements.slice(0, 20).map(el => 
+                  `- ${el.role} "${el.name}" [ref: ${el.ref}]`
+                ).join('\n');
+                toolResultContent = `Found ${elements.length} interactive elements. First 20:\n${elementsList}`;
+              }
+              else if (toolName === 'browser_click') {
+                await playwrightMCP.callTool('browser_click', {
+                  element: toolArgs.element,
+                  ref: toolArgs.ref
+                });
+                toolResultContent = `Successfully clicked "${toolArgs.element}" (ref: ${toolArgs.ref})`;
+                recordedActions.push({ type: 'click', ref: toolArgs.ref, text: toolArgs.element });
+                await playwrightMCP.callTool('browser_wait_for', { time: 1 });
+              }
+              else if (toolName === 'browser_type') {
+                await playwrightMCP.callTool('browser_type', {
+                  element: toolArgs.element,
+                  ref: toolArgs.ref,
+                  text: toolArgs.text
+                });
+                const displayValue = toolArgs.element?.toLowerCase().includes('password') ? '***' : toolArgs.text;
+                toolResultContent = `Successfully typed "${displayValue}" into "${toolArgs.element}" (ref: ${toolArgs.ref})`;
+                recordedActions.push({ type: 'fill', ref: toolArgs.ref, value: displayValue, field: toolArgs.element });
+              }
+              else if (toolName === 'browser_wait_for') {
+                await playwrightMCP.callTool('browser_wait_for', toolArgs);
+                if (toolArgs.text) {
+                  toolResultContent = `Successfully waited for text: "${toolArgs.text}"`;
+                  recordedActions.push({ type: 'waitForText', text: toolArgs.text });
+                } else {
+                  toolResultContent = `Successfully waited for ${toolArgs.time} seconds`;
+                  recordedActions.push({ type: 'wait', duration: toolArgs.time * 1000 });
+                }
+              }
+              else if (toolName === 'browser_evaluate') {
+                const evalRes = await playwrightMCP.callTool('browser_evaluate', {
+                  function: toolArgs.function
+                });
+                const evalResult = playwrightMCP.extractTextResult(evalRes);
+                toolResultContent = `Evaluation result: ${evalResult}`;
+                recordedActions.push({ type: 'evaluate', function: toolArgs.function, result: evalResult });
+              }
+              else {
+                toolResultContent = 'Error: Unknown tool';
+              }
+              
+              // Send tool result back to AI as plain string
+              messages.push({
+                role: 'tool',
+                tool_call_id: toolCall.id,
+                content: toolResultContent
+              });
+              
+            } catch (toolError) {
+              console.error(`      ❌ Tool execution failed: ${toolError.message}`);
+              messages.push({
+                role: 'tool',
+                tool_call_id: toolCall.id,
+                content: `Error: ${toolError.message}`
+              });
+            }
+          }
+        } else {
+          // AI is done with tool calls
+          console.log('   ✅ AI completed all actions\n');
+          break;
+        }
+      } catch (apiError) {
+        console.error(`   ❌ API request failed: ${apiError.message}`);
+        if (apiError.response?.data) {
+          console.error(`   Error details:`, JSON.stringify(apiError.response.data, null, 2));
+        }
+        throw apiError;
+      }
     }
     
-    console.log('\n✅ All steps executed successfully!');
+    if (iterationCount >= maxIterations) {
+      console.warn('⚠️ Maximum iterations reached');
+    }
+    
     console.log(`📝 Recorded ${recordedActions.length} actions\n`);
     
-    // Step 4: Generate test code from recorded actions
+    // Now ask AI to generate the test code
     const actionsDescription = recordedActions.map((action, idx) => {
       switch (action.type) {
         case 'fill':
-          return `${idx + 1}. Fill field (ref: ${action.ref}) with value "${action.value}"`;
+          return `${idx + 1}. Fill "${action.field}" with "${action.value}"`;
         case 'click':
-          return `${idx + 1}. Click element "${action.text}" (ref: ${action.ref})`;
-        case 'verify':
-          return `${idx + 1}. Verify navigation - URL: ${action.url}, Title: ${action.title}`;
+          return `${idx + 1}. Click "${action.text}"`;
+        case 'navigate':
+          return `${idx + 1}. Navigate to ${action.url}`;
+        case 'wait':
+          return `${idx + 1}. Wait ${action.duration}ms`;
+        case 'waitForText':
+          return `${idx + 1}. Wait for text: "${action.text}"`;
+        case 'evaluate':
+          return `${idx + 1}. Evaluate: ${action.function} → ${action.result}`;
         default:
           return `${idx + 1}. ${action.type}`;
       }
     }).join('\n');
     
-    const enhancedPrompt = `You are a Playwright test automation expert. Generate a complete, production-ready Playwright test in JavaScript.
+    const codeGenPrompt = `Based on the actions you just performed, generate a complete Playwright test file.
 
-Original User Request: ${description}
-Target URL: ${url}
-
-RECORDED ACTIONS FROM LIVE EXECUTION:
+RECORDED ACTIONS:
 ${actionsDescription}
 
-Page Elements Available:
-${pageData.elements.slice(0, 15).map((el, idx) => 
-  `${idx + 1}. ${el.type.toUpperCase()}${el.text ? ` - "${el.text}"` : ''}${el.name ? ` (name: "${el.name}")` : ''} (ref: ${el.ref})`
-).join('\n')}
-
-Requirements:
+REQUIREMENTS:
 1. Use @playwright/test syntax
-2. Base the test on the RECORDED ACTIONS above - these are the exact actions that worked on the live page
-3. Use getByRole, getByLabel, getByText, or getByPlaceholder for selectors based on element information
-4. Include proper assertions based on the verification steps
-5. Add page.waitForLoadState() and proper waits where needed
-6. Add meaningful test description
-7. Include error handling
+2. Follow these hard rules: NO page.waitForTimeout, NO page.waitForLoadState('networkidle')
+3. Use only auto-waiting locators: getByRole, getByLabel, getByText, getByPlaceholder
+4. Use page.waitForSelector() for waiting, NOT timeouts
+5. Add proper expect() assertions
+6. Make it production-ready and maintainable
+7. Add a descriptive test name
 
 Generate ONLY the complete JavaScript test code, no explanations.`;
-
-  const prompt = enhancedPrompt;
-
-  // Try models in order until one works
-  const modelsToTry = process.env.OPENROUTER_MODEL ? [process.env.OPENROUTER_MODEL, ...FREE_MODELS] : FREE_MODELS;
-  
-  for (let i = 0; i < modelsToTry.length; i++) {
-    const model = modelsToTry[i];
-    console.log(`Trying model ${i + 1}/${modelsToTry.length}: ${model}`);
     
-    try {
-      const response = await axios.post(
-        `${OPENROUTER_BASE_URL}/chat/completions`,
-        {
-          model: model,
-          messages: [
-            {
-              role: 'system',
-              content: 'You are a Playwright test automation expert. Generate clean, production-ready test code.'
-            },
-            {
-              role: 'user',
-              content: prompt
-            }
-          ],
-          temperature: 0.7,
-          max_tokens: 2000
-        },
-        {
-          headers: {
-            'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
-            'Content-Type': 'application/json',
-            'HTTP-Referer': 'http://localhost:3000',
-            'X-Title': 'QA Test Manager'
-          }
+    messages.push({
+      role: 'user',
+      content: codeGenPrompt
+    });
+    
+    const codeGenResponse = await axios.post(
+      `${OPENROUTER_BASE_URL}/chat/completions`,
+      {
+        model: 'openai/gpt-5.2',
+        messages,
+        temperature: 0.3,
+        max_tokens: 2000
+      },
+      {
+        headers: {
+          'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'http://localhost:3000',
+          'X-Title': 'QA Test Manager'
         }
-      );
-
-      console.log(`✅ Success with model: ${model}`);
-      const generatedCode = response.data.choices[0].message.content;
-      
-      // Extract code from markdown code blocks if present
-      const codeMatch = generatedCode.match(/```(?:javascript|js)?\n([\s\S]*?)```/);
-      const finalCode = codeMatch ? codeMatch[1].trim() : generatedCode.trim();
-      console.log('✅ Test code generated successfully');
-      
-      // Cleanup: disconnect MCP
-      await playwrightMCP.disconnect();
-      console.log('🔒 MCP disconnected');
-      
-      return { 
-        code: finalCode, 
-        model: model,
-        recordedActions: recordedActions.length 
-      };
-    } catch (error) {
-      const is429 = error.response?.status === 429;
-      const errorMsg = error.response?.data?.error?.message || error.message;
-      
-      console.log(`❌ Model ${model} failed: ${errorMsg}`);
-      
-      // If it's a rate limit and we have more models to try, continue
-      if (is429 && i < modelsToTry.length - 1) {
-        console.log('⏭️ Trying next model...');
-        await new Promise(resolve => setTimeout(resolve, 1000)); // Wait 1 second before trying next
-        continue;
       }
-      
-      // If this is the last model or not a rate limit error, throw
-      if (i === modelsToTry.length - 1) {
-        throw new Error(`All models failed. Last error: ${errorMsg}. Try again in a few minutes or check https://openrouter.ai/settings/integrations to add your own API keys.`);
-      }
-      
-      throw error;
-    }
-  }
-  } catch (mcpError) {
-    // Cleanup on MCP error
-    console.error('❌ MCP execution failed:', mcpError.message);
+    );
+    
+    const generatedCode = codeGenResponse.data.choices[0].message.content;
+    const codeMatch = generatedCode.match(/```(?:javascript|js)?\n([\s\S]*?)```/);
+    const finalCode = codeMatch ? codeMatch[1].trim() : generatedCode.trim();
+    
+    console.log('✅ Test code generated successfully');
+    
+    // Cleanup: disconnect MCP
+    await playwrightMCP.disconnect();
+    console.log('🔒 MCP disconnected');
+    
+    return { 
+      code: finalCode, 
+      model: 'openai/gpt-5.2',
+      recordedActions: recordedActions.length 
+    };
+    
+  } catch (error) {
+    console.error('❌ Test generation failed:', error.message);
     await playwrightMCP.disconnect();
     console.log('🔒 MCP disconnected due to error');
-    throw new Error(`Test generation failed: ${mcpError.message}`);
+    throw new Error(`Test generation failed: ${error.message}`);
   }
 }
 

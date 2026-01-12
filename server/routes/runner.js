@@ -66,7 +66,9 @@ router.post('/run-test', async (req, res) => {
       'playwright', 
       'test', 
       fileName,
-      '--reporter=json'
+      '--headed',
+      '--reporter=json',
+      '--timeout=90000'
     ], {
       cwd: path.join(__dirname, '../../tests'),
       shell: true
@@ -122,7 +124,9 @@ router.post('/run-all', async (req, res) => {
     const testProcess = spawn('npx', [
       'playwright', 
       'test',
-      '--reporter=json'
+      '--headed',
+      '--reporter=json',
+      '--timeout=90000'
     ], {
       cwd: path.join(__dirname, '../../tests'),
       shell: true

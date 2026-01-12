@@ -17,10 +17,20 @@ class PlaywrightMCPClient {
     
     try {
       // Create transport with stdio communication
-      this.transport = new StdioClientTransport({
-        command: 'npx',
-        args: ['-y', '@playwright/mcp@latest', '--isolated', '--browser=chrome']
-      });
+      // On Windows, we need to use shell to properly spawn npx
+      const isWindows = process.platform === 'win32';
+      
+      if (isWindows) {
+        this.transport = new StdioClientTransport({
+          command: 'cmd.exe',
+          args: ['/c', 'npx', '-y', '@playwright/mcp@latest', '--isolated', '--browser=chrome']
+        });
+      } else {
+        this.transport = new StdioClientTransport({
+          command: 'npx',
+          args: ['-y', '@playwright/mcp@latest', '--isolated', '--browser=chrome']
+        });
+      }
 
       // Create MCP client
       this.client = new Client(

@@ -14,6 +14,11 @@ module.exports = defineConfig({
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
+    // Run stateless - no session storage, cookies, or cache
+    launchOptions: {
+      args: ['--incognito', '--disable-blink-features=AutomationControlled']
+    },
+    ignoreHTTPSErrors: true,
   },
 
   projects: [
